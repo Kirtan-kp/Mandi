@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from dotenv import load_dotenv
+
 import yaml
 
 from .base import Source
@@ -11,6 +13,7 @@ from .datagov import DataGovSource
 
 _TYPES = {"datagov": DataGovSource, "bulk_csv": BulkCsvSource}
 
+load_dotenv()  # reads .env from the current folder
 
 def load_sources(path: str | Path = "config/sources.yaml") -> dict[str, Source]:
     cfg = yaml.safe_load(Path(path).read_text())["sources"]

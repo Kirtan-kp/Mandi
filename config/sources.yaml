@@ -4,7 +4,7 @@ sources:
     type: datagov
     # Resource id of "Variety-wise Daily Market Prices Data of Commodity" on data.gov.in.
     # UNVERIFIED: confirm it on the dataset page (the "API" tab) and that it still serves data.
-    resource_id: 9ef84268-d588-465a-a308-a864a43d0070
+    resource_id: 35985678-0d79-46b4-9ed6-6f13308a1d24
     api_key_env: DATA_GOV_IN_API_KEY
     page_size: 1000
 
