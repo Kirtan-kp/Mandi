@@ -1,0 +1,28 @@
+# Source registry. Add or reorder sources freely; the health check probes all of them.
+sources:
+  datagov_variety:
+    type: datagov
+    # Resource id of "Variety-wise Daily Market Prices Data of Commodity" on data.gov.in.
+    # UNVERIFIED: confirm it on the dataset page (the "API" tab) and that it still serves data.
+    resource_id: 9ef84268-d588-465a-a308-a864a43d0070
+    api_key_env: DATA_GOV_IN_API_KEY
+    page_size: 1000
+
+  history_bulk:
+    type: bulk_csv
+    # Drop a bulk historical export here (e.g. from the CEDA Agmarknet dataset or an
+    # Agmarknet portal export). Column names differ per export, so edit `columns`
+    # to map YOUR file's headers onto the canonical names on the right.
+    path: data/bulk/agmarknet_history.csv
+    columns:
+      State: state
+      District: district
+      Market: market
+      Commodity: commodity
+      Variety: variety
+      Grade: grade
+      Arrival_Date: arrival_date
+      Min_Price: min_price
+      Max_Price: max_price
+      Modal_Price: modal_price
+      Arrivals: arrivals_qtl

@@ -1,0 +1,17 @@
+# What the project forecasts. Start broad here, then narrow using the coverage report.
+state: Madhya Pradesh
+
+# Candidate commodities (matched after normalization, see aliases.yaml)
+commodities:
+  - soybean
+  - wheat
+  - gram
+  - onion
+  - tomato
+  - potato
+
+# Coverage-based market selection (used by `python -m mandi.coverage`)
+selection:
+  window_days: 1095        # look at the last ~3 years
+  min_coverage: 0.60       # share of days in window with a reported price
+  markets_per_commodity: 10

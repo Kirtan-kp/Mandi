@@ -1,0 +1,15 @@
+# Normalized (casefolded, punctuation-stripped) spelling -> canonical key.
+# Extend this using the unmatched names that `python -m mandi.coverage` reports.
+commodity:
+  soyabean: soybean
+  soya bean: soybean
+  soyabeen: soybean
+  bengal gram: gram
+  gram: gram
+  wheat: wheat
+  onion: onion
+  tomato: tomato
+  potato: potato
+
+market:
+  {}
