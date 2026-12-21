@@ -100,7 +100,7 @@ class FakeSession:
     def __init__(self, responses):
         self.responses, self.calls = list(responses), []
 
-    def get(self, url, params=None, timeout=None):
+    def get(self, url, params=None, timeout=None, headers=None):
         self.calls.append(params)
         r = self.responses.pop(0)
         if isinstance(r, Exception):

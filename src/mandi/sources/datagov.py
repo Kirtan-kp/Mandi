@@ -21,6 +21,12 @@ from .base import HealthResult, Source, SourceError
 
 BASE_URL = "https://api.data.gov.in/resource/{resource_id}"
 
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                  "(KHTML, like Gecko) Chrome/124.0 Safari/537.36",
+    "Accept": "application/json",
+}
+
 _RENAME = {
     "min_price": "min_price", "max_price": "max_price", "modal_price": "modal_price",
     "arrival_date": "arrival_date", "state": "state", "district": "district",
@@ -40,8 +46,8 @@ class DataGovSource(Source):
         resource_id: str,
         api_key: str | None,
         page_size: int = 1000,
-        timeout: float = 30,
-        max_retries: int = 4,
+        timeout: float = 90,
+        max_retries: int = 3,
         session: requests.Session | None = None,
         sleep: Callable[[float], None] = time.sleep,
     ):
@@ -73,7 +79,7 @@ class DataGovSource(Source):
         last_err: Exception | None = None
         for attempt in range(self.max_retries):
             try:
-                resp = self.session.get(url, params=params, timeout=self.timeout)
+                resp = self.session.get(url, params=params, timeout=self.timeout, headers=HEADERS)
             except (requests.ConnectionError, requests.Timeout) as exc:
                 last_err = exc
             else:
@@ -91,7 +97,8 @@ class DataGovSource(Source):
                     except ValueError as exc:
                         raise SourceError("response was not JSON") from exc
             self._sleep(min(2 ** attempt, 30))
-        raise SourceError(f"gave up after {self.max_retries} attempts: {last_err}")
+        msg = re.sub(r"api-key=[^&\s]+", "api-key=***", str(last_err))
+        raise SourceError(f"gave up after {self.max_retries} attempts: {msg}")
 
     def _pages(self, state: str | None, max_rows: int | None = None) -> Iterator[list[dict]]:
         offset = 0
