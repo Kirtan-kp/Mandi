@@ -18,6 +18,15 @@ def _path(root: Path, source: str, day: dt.date) -> Path:
     return root / f"source={source}" / f"year={day.year}" / f"{day.isoformat()}.parquet"
 
 
+def has_day(root: str | Path, source: str, day: dt.date) -> bool:
+    return _path(Path(root), source, day).exists()
+
+
+def count_rows(root: str | Path, source: str, day: dt.date) -> int:
+    path = _path(Path(root), source, day)
+    return len(pd.read_parquet(path, columns=["arrival_date"])) if path.exists() else 0
+
+
 def write_raw(df: pd.DataFrame, root: str | Path, ingested_at: dt.datetime | None = None) -> int:
     """Write a canonical frame into the landing zone. Returns number of day-files touched."""
     root = Path(root)

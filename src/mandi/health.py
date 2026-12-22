@@ -23,7 +23,7 @@ def main(argv=None) -> int:
         status = "OK  " if r.ok else "FAIL"
         extra = ""
         if r.ok and r.latest_date is not None:
-            extra = f" newest date in first page={r.latest_date} (not necessarily the latest data)"
+            extra = f" latest={r.latest_date} ({r.stale_days}d old)"
         print(f"[{status}] {r.source:<{width}}  {r.detail}{extra}")
     healthy = [r for r in results if r.ok]
     print(f"\n{len(healthy)}/{len(results)} sources healthy")

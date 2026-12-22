@@ -35,6 +35,15 @@ def test_to_canonical_keeps_bad_values_as_nan_not_dropped():
     assert out["source"].iat[0] == "t"
 
 
+def test_parse_dates_does_not_swap_day_and_month():
+    from mandi.schema import parse_dates
+    s = pd.Series(["2026-12-11", "2026-12-11 00:00:00", "11/12/2026", "05-Jan-2026", "junk", None])
+    got = list(parse_dates(s))
+    assert got[:3] == [dt.date(2026, 12, 11)] * 3
+    assert got[3] == dt.date(2026, 1, 5)
+    assert pd.isna(got[4]) and pd.isna(got[5])
+
+
 # ---------- landing ----------
 def _frame(prices, day="2026-12-01"):
     return to_canonical(pd.DataFrame({
@@ -118,19 +127,82 @@ def _src(responses, **kw):
     return DataGovSource("dg", "rid", "key", session=FakeSession(responses), sleep=lambda s: None, **kw)
 
 
-def test_datagov_parses_legacy_field_names_and_paginates():
+DAY = dt.date(2026, 12, 15)
+EMPTY = {"records": [], "total": 0}
+
+
+def test_datagov_fetch_day_parses_fields_and_pages_until_empty():
     s = _src([FakeResp(200, {"records": [REC], "total": 2}),
-              FakeResp(200, {"records": [dict(REC, market="Ujjain")], "total": 2})], page_size=1)
-    df = pd.concat(s.fetch(state="Madhya Pradesh"))
+              FakeResp(200, {"records": [dict(REC, market="Ujjain")], "total": 2}),
+              FakeResp(200, EMPTY)], page_size=1)
+    df = pd.concat(s.fetch_day(DAY, state="Madhya Pradesh"))
     assert sorted(df["market"]) == ["Indore", "Ujjain"]
     assert df["modal_price"].tolist() == [2500, 2500]
-    assert s.session.calls[0]["filters[state.keyword]"] == "Madhya Pradesh"
+    first = s.session.calls[0]
+    assert first["filters[state.keyword]"] == "Madhya Pradesh"
+    assert first["filters[Arrival_Date]"] == "15/12/2026"
+    assert [c["offset"] for c in s.session.calls] == [0, 1, 2]
 
 
-def test_datagov_retries_then_succeeds():
+def test_datagov_fetch_day_retries_then_succeeds():
     s = _src([FakeResp(503), requests.ConnectionError("boom"),
-              FakeResp(200, {"records": [REC], "total": 1})])
-    assert len(pd.concat(s.fetch())) == 1
+              FakeResp(200, {"records": [REC]}), FakeResp(200, EMPTY)])
+    assert len(pd.concat(s.fetch_day(DAY))) == 1
+
+
+def test_datagov_fetch_day_refuses_when_server_ignores_date_filter():
+    s = _src([FakeResp(200, {"records": [dict(REC, arrival_date="01/12/2006")]})])
+    with pytest.raises(SourceError, match="ignored the date filter"):
+        list(s.fetch_day(DAY))
+
+
+def test_datagov_fetch_walks_each_day_in_range():
+    s = _src([FakeResp(200, {"records": [REC]}), FakeResp(200, EMPTY),   # 15 Dec
+              FakeResp(200, EMPTY)])                                      # 16 Dec
+    df = pd.concat(s.fetch(start=DAY, end=dt.date(2026, 12, 16)))
+    assert len(df) == 1
+    assert [c["filters[Arrival_Date]"] for c in s.session.calls] == [
+        "15/12/2026", "15/12/2026", "16/12/2026"]
+
+
+def test_datagov_uses_legacy_state_filter_before_cutover():
+    old = _src([FakeResp(200, {"records": [dict(REC, arrival_date="31/10/2025")], "total": 1}),
+                FakeResp(200, EMPTY)])
+    list(old.fetch_day(dt.date(2025, 10, 31), state="Madhya Pradesh"))
+    assert old.session.calls[0]["filters[State]"] == "Madhya Pradesh"
+    assert "filters[state.keyword]" not in old.session.calls[0]
+
+    new = _src([FakeResp(200, EMPTY)])
+    list(new.fetch_day(dt.date(2025, 11, 1), state="Madhya Pradesh"))
+    assert new.session.calls[0]["filters[state.keyword]"] == "Madhya Pradesh"
+    assert "filters[State]" not in new.session.calls[0]
+
+
+def test_datagov_fetch_day_retries_a_silently_empty_page():
+    # attempt 1: server says 2 rows exist but returns an empty page; attempt 2 is fine
+    s = _src([FakeResp(200, {"records": [], "total": 2}),
+              FakeResp(200, {"records": [REC, dict(REC, market="Ujjain")], "total": 2}),
+              FakeResp(200, EMPTY)])
+    assert len(pd.concat(s.fetch_day(DAY))) == 2
+
+
+def test_datagov_fetch_day_raises_if_always_empty_despite_total():
+    s = _src([FakeResp(200, {"records": [], "total": 7})] * 3)
+    with pytest.raises(SourceError, match="reports 7"):
+        list(s.fetch_day(DAY))
+
+
+def test_datagov_fetch_day_keeps_partial_data_with_warning_after_retries(capsys):
+    short = [FakeResp(200, {"records": [REC], "total": 5}), FakeResp(200, EMPTY)] * 3
+    s = _src(short)
+    assert len(pd.concat(s.fetch_day(DAY))) == 1
+    assert "got 1 of 5" in capsys.readouterr().err
+
+
+def test_datagov_count_day_reads_total():
+    s = _src([FakeResp(200, {"records": [REC], "total": 862})])
+    assert s.count_day(DAY, "Madhya Pradesh") == 862
+    assert s.session.calls[0]["limit"] == 1
 
 
 def test_datagov_gives_up_after_retries():
@@ -151,10 +223,99 @@ def test_datagov_probe_flags_missing_key_and_empty_response():
     assert "no records" in _src([FakeResp(200, {"records": [], "total": 0})]).probe().detail
 
 
-def test_datagov_date_filter_is_client_side():
-    s = _src([FakeResp(200, {"records": [REC, dict(REC, arrival_date="01/12/2026")], "total": 2})])
-    df = pd.concat(s.fetch(start=dt.date(2026, 12, 10)))
-    assert len(df) == 1
+def test_datagov_probe_asks_for_newest_first_and_falls_back_if_rejected():
+    s = _src([FakeResp(200, {"records": [REC], "total": 1})])
+    r = s.probe()
+    assert r.ok and r.detail == "ok" and r.latest_date == DAY
+    assert s.session.calls[0]["sort[Arrival_Date]"] == "desc"
+
+    s2 = _src([FakeResp(400), FakeResp(200, {"records": [REC], "total": 1})])
+    r2 = s2.probe()
+    assert r2.ok and "sort unavailable" in r2.detail
+    assert "sort[Arrival_Date]" not in s2.session.calls[1]
+
+
+# ---------- resumable backfill ----------
+class FakeDaySource:
+    name = "fake"
+
+    def __init__(self, fail_days=()):
+        self.fail_days, self.calls, self.counts = set(fail_days), [], {}
+
+    def count_day(self, day, state=None):
+        return self.counts.get(day, 1)  # each fake day holds exactly 1 row
+
+    def fetch_day(self, day, state=None):
+        self.calls.append(day)
+        if day in self.fail_days:
+            raise SourceError("boom")
+        yield to_canonical(pd.DataFrame({
+            "state": "Madhya Pradesh", "district": "Indore", "market": "Indore",
+            "commodity": "Wheat", "variety": "Lokwan", "grade": "FAQ",
+            "arrival_date": day.isoformat(), "min_price": 1, "max_price": 3, "modal_price": 2,
+        }, index=[0]), "fake")
+
+
+def test_backfill_skips_landed_days_but_refreshes_recent_ones(tmp_path):
+    from mandi.backfill import land
+    today = dt.date.today()
+    start = today - dt.timedelta(days=10)
+    src = FakeDaySource()
+    rows, files, failed = land(src, start, today, "MP", str(tmp_path), progress=lambda m: None)
+    assert (rows, files, failed) == (11, 11, []) and len(src.calls) == 11
+
+    src2 = FakeDaySource()
+    land(src2, start, today, "MP", str(tmp_path), refresh_days=3, progress=lambda m: None)
+    assert set(src2.calls) == {today - dt.timedelta(days=i) for i in (0, 1, 2)}
+
+
+def test_backfill_verify_refetches_only_short_or_missing_days(tmp_path):
+    from mandi.backfill import land
+    today = dt.date.today()
+    start = today - dt.timedelta(days=10)
+    land(FakeDaySource(), start, today, "MP", str(tmp_path), progress=lambda m: None)
+
+    short = today - dt.timedelta(days=7)    # server now says this day has 5 rows, we stored 1
+    gone = today - dt.timedelta(days=6)     # day-file lost
+    from mandi.landing import _path
+    from pathlib import Path
+    _path(Path(tmp_path), "fake", gone).unlink()
+
+    src = FakeDaySource()
+    src.counts[short] = 5
+    land(src, start, today, "MP", str(tmp_path), progress=lambda m: None, verify=True)
+    refetched = {d for d in src.calls if d <= today - dt.timedelta(days=3)}
+    assert refetched == {short, gone}
+
+
+def test_backfill_verify_skips_days_the_server_says_are_empty(tmp_path):
+    from mandi.backfill import land
+    today = dt.date.today()
+    empty = today - dt.timedelta(days=8)
+    src = FakeDaySource()
+    src.counts[empty] = 0
+    land(src, today - dt.timedelta(days=10), today, "MP", str(tmp_path),
+         progress=lambda m: None, verify=True)
+    assert empty not in src.calls
+
+
+def test_backfill_records_failed_days_and_continues(tmp_path):
+    from mandi.backfill import land
+    today = dt.date.today()
+    bad = today - dt.timedelta(days=5)
+    src = FakeDaySource(fail_days={bad})
+    rows, files, failed = land(src, today - dt.timedelta(days=9), today, "MP", str(tmp_path),
+                               progress=lambda m: None)
+    assert failed == [bad] and rows == 9
+
+
+def test_backfill_stops_after_consecutive_failures(tmp_path):
+    from mandi.backfill import land
+    today = dt.date.today()
+    src = FakeDaySource(fail_days={today - dt.timedelta(days=i) for i in range(30)})
+    with pytest.raises(SourceError, match="in a row"):
+        land(src, today - dt.timedelta(days=20), today, "MP", str(tmp_path), progress=lambda m: None)
+    assert len(src.calls) == 5
 
 
 # ---------- coverage ----------

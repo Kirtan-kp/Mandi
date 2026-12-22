@@ -83,6 +83,18 @@ def main(argv=None) -> int:
     _try(f"5. {state} on {yday} (date filter)", src,
          {"limit": 3, "filters[state.keyword]": state, "filters[arrival_date]": yday})
 
+    for direction, word in (("asc", "OLDEST"), ("desc", "NEWEST")):
+        got = _try(f"6. {state}: {word} record (sort Arrival_Date {direction})", src,
+                   {"limit": 1, "filters[state.keyword]": state, "sort[Arrival_Date]": direction})
+        if got and got.get("records"):
+            print("   dates:", _dates(got["records"]))
+
+    print("\n--- 7. per-commodity history in", state, "(oldest record; 'total' may be unreliable)")
+    for name in ("Soyabean", "Wheat", "Gram", "Onion", "Tomato", "Potato"):
+        _try(f"   commodity={name}", src,
+             {"limit": 1, "filters[state.keyword]": state, "filters[commodity]": name,
+              "sort[Arrival_Date]": "asc"})
+
     print("\nDone. Paste everything above (it contains no key).")
     return 0
 
