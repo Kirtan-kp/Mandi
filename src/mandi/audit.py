@@ -6,9 +6,9 @@
 For each sample day it re-fetches the full day and prints:
   server    rows the server says exist
   fetched   rows actually returned
-  unique    rows left after dropping repeats of the same market/commodity/variety/grade/date
-  stored    rows in our raw file (should equal `unique`)
-  conflicts repeat-groups whose modal price DIFFERS (real information the dedupe would lose)
+  unique    rows left after collapsing repeats of the same market/commodity/variety/grade/date
+  stored    rows in our raw file (should equal `fetched`: raw keeps everything as received)
+  conflicts repeat-groups whose modal price DIFFERS (kept in raw; the cleaning layer resolves them)
 Never prints your key.
 """
 from __future__ import annotations
@@ -44,13 +44,20 @@ def audit_day(src, day: dt.date, state: str | None, raw_root: str, source: str) 
     frames = list(src.fetch_day(day, state))
     df = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=KEY + ["modal_price"])
     dups = df[df.duplicated(KEY, keep=False)]
-    conflicts = 0
+    conflicts, examples = 0, None
     if len(dups):
-        conflicts = int((dups.groupby(KEY, dropna=False)["modal_price"].nunique() > 1).sum())
+        n_prices = dups.groupby(KEY, dropna=False)["modal_price"].nunique()
+        bad = n_prices[n_prices > 1]
+        conflicts = len(bad)
+        if conflicts:
+            keys = bad.index[:3].to_frame(index=False)
+            examples = dups.merge(keys, on=KEY, how="inner")[
+                ["market", "commodity", "variety", "grade", "min_price", "max_price", "modal_price"]
+            ]
     return {
         "day": day, "server": server, "fetched": len(df),
         "unique": len(df.drop_duplicates(KEY)), "stored": count_rows(raw_root, source, day),
-        "conflicts": conflicts,
+        "conflicts": conflicts, "examples": examples,
     }
 
 
@@ -75,7 +82,7 @@ def main(argv=None, out: Callable[[str], None] = print) -> int:
         f"(first few: {[d.isoformat() for d in missing[:6]]})")
 
     out(f"\n{'day':<12}{'server':>8}{'fetched':>9}{'unique':>8}{'stored':>8}{'conflicts':>10}  verdict")
-    bad = 0
+    bad, shown_examples = 0, False
     for day in pick_samples(days, args.samples):
         try:
             r = audit_day(src, day, state, args.raw_root, args.source)
@@ -83,18 +90,23 @@ def main(argv=None, out: Callable[[str], None] = print) -> int:
             out(f"{day}  ERROR {exc}")
             bad += 1
             continue
-        notes = []
+        problems, info = [], []
         if r["server"] is not None and r["fetched"] < r["server"]:
-            notes.append("SHORT FETCH")
-        if r["stored"] < r["unique"]:
-            notes.append("STORE MISSING ROWS")
+            problems.append("SHORT FETCH")
+        if r["stored"] < r["fetched"]:
+            problems.append("STORE BEHIND (rerun backfill --verify)")
         if r["unique"] < r["fetched"]:
-            notes.append(f"{r['fetched'] - r['unique']} repeats removed")
+            info.append(f"{r['fetched'] - r['unique']} repeated-key rows")
         if r["conflicts"]:
-            notes.append("PRICE CONFLICTS")
-        bad += bool({"SHORT FETCH", "STORE MISSING ROWS", "PRICE CONFLICTS"} & set(notes))
+            info.append(f"{r['conflicts']} groups with different prices (kept; cleaning decides)")
+        bad += bool(problems)
         out(f"{r['day'].isoformat():<12}{r['server']!s:>8}{r['fetched']:>9}{r['unique']:>8}"
-            f"{r['stored']:>8}{r['conflicts']:>10}  {'; '.join(notes) or 'ok'}")
+            f"{r['stored']:>8}{r['conflicts']:>10}  {'; '.join(problems + info) or 'ok'}")
+        if r["examples"] is not None and not shown_examples:
+            shown_examples = True
+            out(f"   example conflicting rows on {r['day']}:")
+            for line in r["examples"].to_string(index=False).splitlines():
+                out("   " + line)
     out("\nDone." if not bad else f"\nDone. {bad} sample day(s) need attention.")
     return 0
 

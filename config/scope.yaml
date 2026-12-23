@@ -15,3 +15,7 @@ selection:
   window_days: 1095        # look at the last ~3 years
   min_coverage: 0.60       # share of days in window with a reported price
   markets_per_commodity: 10
+
+  min_coverage_overrides:
+    tomato: 0.5
+    potato: 0.5

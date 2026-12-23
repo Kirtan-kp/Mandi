@@ -30,16 +30,17 @@ class FakeSrc:
         yield _rows(self.prices)
 
 
-def test_audit_counts_exact_repeats_without_flagging_conflicts(tmp_path):
-    write_raw(_rows([2500, 2500]), tmp_path)           # stored: deduped to 1 row
+def test_audit_counts_exact_repeats_and_raw_keeps_them(tmp_path):
+    write_raw(_rows([2500, 2500]), tmp_path, replace=True)
     r = audit_day(FakeSrc([2500, 2500]), DAY, "MP", str(tmp_path), "fake")
-    assert (r["server"], r["fetched"], r["unique"], r["stored"], r["conflicts"]) == (2, 2, 1, 1, 0)
+    assert (r["server"], r["fetched"], r["unique"], r["stored"], r["conflicts"]) == (2, 2, 1, 2, 0)
 
 
-def test_audit_flags_repeats_with_different_prices(tmp_path):
-    write_raw(_rows([2500, 2700]), tmp_path)
+def test_audit_flags_repeats_with_different_prices_and_shows_examples(tmp_path):
+    write_raw(_rows([2500, 2700]), tmp_path, replace=True)
     r = audit_day(FakeSrc([2500, 2700]), DAY, "MP", str(tmp_path), "fake")
-    assert r["conflicts"] == 1 and r["unique"] == 1
+    assert r["conflicts"] == 1 and r["unique"] == 1 and r["stored"] == 2
+    assert sorted(r["examples"]["modal_price"]) == [2500, 2700]
 
 
 def test_landed_days_and_sampling(tmp_path):

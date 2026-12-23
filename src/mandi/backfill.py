@@ -18,6 +18,7 @@ import datetime as dt
 import sys
 from typing import Callable
 
+import pandas as pd
 import yaml
 
 from .landing import count_rows, has_day, write_raw
@@ -55,7 +56,7 @@ def land(
     start = start or end - dt.timedelta(days=refresh_days - 1)
     refresh_from = today - dt.timedelta(days=refresh_days)
     days = [start + dt.timedelta(days=i) for i in range((end - start).days + 1)]
-    consecutive = 0
+    consecutive = skipped = 0
     for i, day in enumerate(days, 1):
         try:
             if day <= refresh_from:
@@ -63,14 +64,20 @@ def land(
                 if verify:
                     expected = src.count_day(day, state)
                     if expected is not None and have >= expected:
-                        continue  # stored day is complete (or the server says it is empty)
+                        skipped += 1  # stored day is complete (or the server says it is empty)
+                        if skipped % 25 == 0:
+                            progress(f"[{i}/{len(days)}] {day} ... {skipped} complete days checked so far")
+                        continue
                     progress(f"[{i}/{len(days)}] {day} stored {have}, server has {expected}; fetching")
                 elif have:
+                    skipped += 1
+                    if skipped % 100 == 0:
+                        progress(f"[{i}/{len(days)}] {day} ... {skipped} already-landed days skipped")
                     continue
             frames = list(src.fetch_day(day, state))  # whole day first, then write
             n = sum(len(f) for f in frames)
-            for frame in frames:
-                write_raw(frame, raw_root)
+            if frames:  # the complete day, as received: overwrite, never merge or dedupe
+                write_raw(pd.concat(frames, ignore_index=True), raw_root, replace=True)
         except SourceError as exc:
             failed.append(day)
             consecutive += 1

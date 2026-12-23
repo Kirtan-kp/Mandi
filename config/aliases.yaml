@@ -10,6 +10,7 @@ commodity:
   onion: onion
   tomato: tomato
   potato: potato
+  bengal gramgramwhole: gram
 
 market:
   {}

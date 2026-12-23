@@ -1,0 +1,157 @@
+state: Madhya Pradesh
+generated: '2026-12-23'
+window_days: 1095
+series:
+  gram:
+  - market: damoh
+    district: Damoh
+    coverage: 0.708
+  - market: katni
+    district: Katni
+    coverage: 0.701
+  - market: harda
+    district: Harda
+    coverage: 0.676
+  - market: sehore
+    district: Sehore
+    coverage: 0.673
+  - market: dhar
+    district: Dhar
+    coverage: 0.664
+  - market: jabalpur
+    district: Jabalpur
+    coverage: 0.663
+  - market: berasia
+    district: Bhopal
+    coverage: 0.66
+  - market: gadarwada
+    district: Narsinghpur
+    coverage: 0.658
+  - market: udaipura
+    district: Raisen
+    coverage: 0.645
+  - market: indore
+    district: Indore
+    coverage: 0.639
+  onion:
+  - market: khandwa
+    district: Khandwa
+    coverage: 0.864
+  - market: indore
+    district: Indore
+    coverage: 0.802
+  - market: ujjain
+    district: Ujjain
+    coverage: 0.725
+  - market: narsinghgarh
+    district: Rajgarh
+    coverage: 0.704
+  - market: ratlam
+    district: Ratlam
+    coverage: 0.67
+  - market: mandsaur
+    district: Mandsaur
+    coverage: 0.658
+  - market: neemuch
+    district: Neemuch
+    coverage: 0.648
+  - market: shujalpur
+    district: Shajapur
+    coverage: 0.639
+  - market: shajapur
+    district: Shajapur
+    coverage: 0.627
+  - market: sailana
+    district: Ratlam
+    coverage: 0.622
+  potato:
+  - market: ujjain
+    district: Ujjain
+    coverage: 0.764
+  - market: morena
+    district: Morena
+    coverage: 0.74
+  - market: indore
+    district: Indore
+    coverage: 0.642
+  - market: porsa
+    district: Morena
+    coverage: 0.539
+  - market: petlawadfv
+    district: Jhabua
+    coverage: 0.511
+  - market: manawarfv
+    district: Dhar
+    coverage: 0.5
+  soybean:
+  - market: dhar
+    district: Dhar
+    coverage: 0.863
+  - market: indore
+    district: Indore
+    coverage: 0.851
+  - market: dewas
+    district: Dewas
+    coverage: 0.844
+  - market: ujjain
+    district: Ujjain
+    coverage: 0.827
+  - market: sanwer
+    district: Indore
+    coverage: 0.826
+  - market: rajgarh
+    district: Dhar
+    coverage: 0.82
+  - market: khargone
+    district: Khargone
+    coverage: 0.81
+  - market: khandwa
+    district: Khandwa
+    coverage: 0.807
+  - market: badnawar
+    district: Dhar
+    coverage: 0.791
+  - market: bhikangaon
+    district: Khargone
+    coverage: 0.787
+  tomato:
+  - market: badwanifv
+    district: Badwani
+    coverage: 0.554
+  - market: sehorefv
+    district: Sehore
+    coverage: 0.55
+  - market: petlawadfv
+    district: Jhabua
+    coverage: 0.542
+  wheat:
+  - market: katni
+    district: Katni
+    coverage: 0.961
+  - market: dhar
+    district: Dhar
+    coverage: 0.923
+  - market: umariya
+    district: Umariya
+    coverage: 0.92
+  - market: satna
+    district: Satna
+    coverage: 0.909
+  - market: khargone
+    district: Khargone
+    coverage: 0.887
+  - market: kukshi
+    district: Dhar
+    coverage: 0.887
+  - market: pachaur
+    district: Rajgarh
+    coverage: 0.87
+  - market: niwadi
+    district: Tikamgarh
+    coverage: 0.867
+  - market: shahagarh
+    district: Sagar
+    coverage: 0.861
+  - market: nagod
+    district: Satna
+    coverage: 0.858

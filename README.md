@@ -40,4 +40,19 @@ make test
 - [ ] `make coverage` output reviewed, final markets and commodities written into `config/scope.yaml`
 - [ ] `config/aliases.yaml` extended with the unmatched names the coverage report lists
 
-Next (Week 2): validation gate with quarantine, and the shared feature module.
+## Week 2: cleaning, validation, quarantine
+
+```bash
+python -m mandi.clean        # raw -> data/clean/daily_prices.parquet (+ quarantine + report)
+python -m mandi.audit        # spot-check stored vs server counts any time
+```
+
+| Step | Rule |
+|---|---|
+| Scope | Only state, crops and markets in `config/selected_series.yaml`; market names ignore a trailing "APMC" so the Nov 2025 rename does not split a series |
+| Validation | `bad_date`, `missing_price`, `non_positive_price`, `min_gt_max`, `modal_out_of_range`, `price_unit_jump` (8x off the series median). First failing rule is the reason code. See `src/mandi/validation.py` |
+| Quarantine | Failed rows go to `data/quarantine/quarantine.parquet` with their reason, never silently dropped |
+| Conflicts | Several entries for one market, crop and day are pooled and the **median** is used; `n_rows` and `n_distinct_modal` are kept on every output row |
+| Report | `data/reports/validation_report.json`: quarantine rate by reason and crop, conflict share |
+
+Next: shared feature module (lags, calendar, festivals, weather), baselines and LightGBM backtests.

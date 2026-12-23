@@ -53,11 +53,18 @@ def _frame(prices, day="2026-12-01"):
     }), "src")
 
 
-def test_landing_is_idempotent_and_latest_wins(tmp_path):
+def test_landing_merge_is_idempotent_but_keeps_conflicting_prices(tmp_path):
     write_raw(_frame([2500]), tmp_path)
-    write_raw(_frame([2500]), tmp_path)
+    write_raw(_frame([2500]), tmp_path)                 # identical re-ingest: no change
     assert len(read_raw(tmp_path)) == 1
-    write_raw(_frame([2700]), tmp_path)
+    write_raw(_frame([2700]), tmp_path)                 # same key, different price: both kept
+    assert sorted(read_raw(tmp_path)["modal_price"]) == [2500, 2700]
+
+
+def test_landing_replace_overwrites_the_day_and_keeps_repeats_as_received(tmp_path):
+    write_raw(_frame([2500, 2500]), tmp_path, replace=True)
+    assert len(read_raw(tmp_path)) == 2
+    write_raw(_frame([2700]), tmp_path, replace=True)
     got = read_raw(tmp_path)
     assert len(got) == 1 and got["modal_price"].iat[0] == 2700
 
@@ -288,6 +295,16 @@ def test_backfill_verify_refetches_only_short_or_missing_days(tmp_path):
     assert refetched == {short, gone}
 
 
+def test_backfill_verify_prints_a_heartbeat_while_skipping_complete_days(tmp_path):
+    from mandi.backfill import land
+    today = dt.date.today()
+    start = today - dt.timedelta(days=60)
+    land(FakeDaySource(), start, today, "MP", str(tmp_path), progress=lambda m: None)
+    msgs = []
+    land(FakeDaySource(), start, today, "MP", str(tmp_path), progress=msgs.append, verify=True)
+    assert any("complete days checked so far" in m for m in msgs)
+
+
 def test_backfill_verify_skips_days_the_server_says_are_empty(tmp_path):
     from mandi.backfill import land
     today = dt.date.today()
@@ -316,6 +333,57 @@ def test_backfill_stops_after_consecutive_failures(tmp_path):
     with pytest.raises(SourceError, match="in a row"):
         land(src, today - dt.timedelta(days=20), today, "MP", str(tmp_path), progress=lambda m: None)
     assert len(src.calls) == 5
+
+
+# ---------- market renames ----------
+def test_market_key_ignores_trailing_apmc():
+    from mandi.normalize import market_key
+    assert market_key("Hubli (Amaragol)") == market_key("Hubli (Amaragol) APMC")
+    assert market_key("Kalapipal(F&V)") == market_key("Kalapipal(F&V) APMC") == "kalapipalfv"
+    assert market_key("Indore APMC") == "indore"
+    assert market_key("APMC") == "apmc"          # a market literally called APMC is untouched
+    assert market_key(None) is None
+
+
+def test_coverage_merges_a_market_across_the_apmc_rename():
+    days_old = pd.date_range("2025-10-01", periods=10).date
+    days_new = pd.date_range("2025-11-01", periods=10).date
+    rows = [("Indore", "Wheat", d) for d in days_old] + [("Indore APMC", "Wheat", d) for d in days_new]
+    df = add_keys(pd.DataFrame(rows, columns=["market", "commodity", "arrival_date"]).assign(
+        state="Madhya Pradesh", district="x"), {"commodity": {}, "market": {}})
+    cov = series_coverage(df, window_days=45)
+    assert len(cov) == 1                       # one market, not two
+    assert cov["days_reported"].iat[0] == 20
+    assert cov["longest_gap_days"].iat[0] == 21    # 11 Oct .. 31 Oct unreported
+
+
+def test_recommend_uses_per_commodity_overrides_and_selection_doc_is_plain_yaml():
+    import yaml
+    from mandi.coverage import recommend, selection_doc
+    cov = pd.DataFrame({
+        "market_key": ["a", "b", "c", "d"],
+        "commodity_key": ["wheat", "wheat", "tomato", "tomato"],
+        "district": ["x", None, "y", "z"],
+        "coverage": [0.9, 0.5, 0.56, 0.52],
+    })
+    rec = recommend(cov, ["wheat", "tomato"], min_cov=0.6, per_commodity=5, overrides={"tomato": 0.5})
+    assert rec["market_key"].tolist() == ["a", "c", "d"]          # tomato gets the lower bar, wheat does not
+    doc = selection_doc(rec, "Madhya Pradesh", 1095)
+    assert yaml.safe_load(yaml.safe_dump(doc))["series"]["tomato"][0] == {
+        "market": "c", "district": "y", "coverage": 0.56}
+
+
+def test_name_gaps_finds_unmatched_renames():
+    from mandi.coverage import name_gaps
+    cut = dt.date(2025, 11, 1)
+    df = pd.DataFrame({
+        "market_key": ["a", "kothamangalam town", "kothamangalam town ii", "stable"],
+        "arrival_date": [dt.date(2025, 10, 1), dt.date(2025, 10, 5), dt.date(2025, 11, 5), dt.date(2025, 10, 1)],
+    })
+    df = pd.concat([df, pd.DataFrame({"market_key": ["stable"], "arrival_date": [dt.date(2025, 12, 1)]})])
+    total, old, new, pairs = name_gaps(df, cut)
+    assert total == 4 and old == ["a", "kothamangalam town"] and new == ["kothamangalam town ii"]
+    assert [(p[0], p[1]) for p in pairs] == [("kothamangalam town", "kothamangalam town ii")]
 
 
 # ---------- coverage ----------
