@@ -6,7 +6,7 @@ Rules are applied in this order and the FIRST one that fires is the reason, so t
   missing_price        modal price missing
   non_positive_price   any price <= 0
   min_gt_max           min price above max price
-  modal_out_of_range   modal price more than `tol` outside [min, max]
+  modal_out_of_range   modal price more than `tol` (default 10%) outside [min, max]
   price_unit_jump      modal price is `jump_ratio` times above/below its own series median
                        (the x10 / x100 / lakh-vs-quintal entry errors)
 
@@ -23,7 +23,7 @@ REASONS = [
 ]
 
 
-def basic_reasons(df: pd.DataFrame, tol: float = 0.01) -> pd.Series:
+def basic_reasons(df: pd.DataFrame, tol: float = 0.10) -> pd.Series:
     """Reason code per row from the rules that need no context ('' = row is fine)."""
     reason = pd.Series("", index=df.index, dtype=object)
 

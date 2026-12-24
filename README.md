@@ -44,15 +44,35 @@ make test
 
 ```bash
 python -m mandi.clean        # raw -> data/clean/daily_prices.parquet (+ quarantine + report)
+python -m mandi.compare      # which aggregation rule gives the steadiest series per crop
 python -m mandi.audit        # spot-check stored vs server counts any time
 ```
 
 | Step | Rule |
 |---|---|
 | Scope | Only state, crops and markets in `config/selected_series.yaml`; market names ignore a trailing "APMC" so the Nov 2025 rename does not split a series |
-| Validation | `bad_date`, `missing_price`, `non_positive_price`, `min_gt_max`, `modal_out_of_range`, `price_unit_jump` (8x off the series median). First failing rule is the reason code. See `src/mandi/validation.py` |
+| Validation | `bad_date`, `missing_price`, `non_positive_price`, `min_gt_max`, `modal_out_of_range` (modal more than 10% outside min..max, `--modal-tol`), `price_unit_jump` (8x off the series median). First failing rule is the reason code. See `src/mandi/validation.py` |
 | Quarantine | Failed rows go to `data/quarantine/quarantine.parquet` with their reason, never silently dropped |
 | Conflicts | Several entries for one market, crop and day are pooled and the **median** is used; `n_rows` and `n_distinct_modal` are kept on every output row |
+| Aggregation | `--aggregate median_all` (default), `faq_first`, `dominant_variety`, `dominant`. Choose per crop with `python -m mandi.compare`, which scores each rule by day-to-day noise and history kept |
+| Suspect days | Days stay in the data but get `suspect_reason` (`local_outlier`, `edge_modal`) and `ratio_local`, judged against the series' own 15-day median, so real multi-week shocks are not flagged. Models can train with or without them (`python -m mandi.noise` shows where they come from) |
 | Report | `data/reports/validation_report.json`: quarantine rate by reason and crop, conflict share |
 
-Next: shared feature module (lags, calendar, festivals, weather), baselines and LightGBM backtests.
+## Week 2: features and baselines
+
+```bash
+python -m mandi.backtest     # naive, 7-day moving average, seasonal-naive on the last 365 days of origins
+```
+
+`mandi.features.build_frame` makes one row per (series, origin day, horizon 1/3/7) from data at or before the origin only (tested for leakage): price lags and returns, rolling means and spread, `days_since_report`, day of week, month, and days to/since Holi, Dussehra and Diwali (`config/festivals.yaml`). The backtest reports WAPE, MAE, `vs_naive`, direction accuracy and WAPE excluding suspect days, per crop and horizon. Any `pred_<model>` column is scored the same way, so LightGBM drops in next.
+
+## Week 2: LightGBM quantile models
+
+```bash
+python -m mandi.train          # walk-forward backtest, saves data/models/, logs to MLflow
+mlflow ui --backend-store-uri sqlite:///mlflow.db
+```
+
+Per crop and horizon, P10/P50/P90 models predict `log(target / last price)`. Walk-forward: models are retrained every 90 days and only ever see rows whose target day is before the fold starts. Scored with the baselines (`vs_ma7` below 1 means it beats the 7-day moving average, the best baseline) plus P10-P90 interval coverage (target 80%). Models and `manifest.json` land in `data/models/` for the serving layer.
+
+Next: weather features, interval calibration, then FastAPI serving.
