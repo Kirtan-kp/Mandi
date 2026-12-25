@@ -1,4 +1,4 @@
-.PHONY: install test health backfill-bulk backfill-live coverage
+.PHONY: install test health backfill-bulk backfill-live coverage clean-data train predict serve
 
 install:
 	pip install -r requirements.txt
@@ -17,3 +17,15 @@ backfill-live:
 
 coverage:
 	PYTHONPATH=src python -m mandi.coverage
+
+clean-data:
+	PYTHONPATH=src python -m mandi.clean
+
+train:
+	PYTHONPATH=src python -m mandi.train
+
+predict:
+	PYTHONPATH=src python -m mandi.predict
+
+serve:
+	PYTHONPATH=src uvicorn mandi.api:create_app --factory --port 8000

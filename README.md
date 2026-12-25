@@ -75,4 +75,27 @@ mlflow ui --backend-store-uri sqlite:///mlflow.db
 
 Per crop and horizon, P10/P50/P90 models predict `log(target / last price)`. Walk-forward: models are retrained every 90 days and only ever see rows whose target day is before the fold starts. Scored with the baselines (`vs_ma7` below 1 means it beats the 7-day moving average, the best baseline) plus P10-P90 interval coverage (target 80%). Models and `manifest.json` land in `data/models/` for the serving layer.
 
-Next: weather features, interval calibration, then FastAPI serving.
+**Interval calibration.** Raw quantile models under-cover (44-75% against an 80% target on the real backtest). Before each fold a model trained on older rows is scored on the latest 120 days of known targets, and the miss distance widens or narrows the P10-P90 interval (conformalized quantile regression) so it reaches about 80%. The baselines get empirical intervals from the same window.
+
+**Champion gate.** LightGBM is only chosen for a crop and horizon if its MAE beats the better of the two baselines (naive or 7-day moving average) by more than 2% on at least 300 backtest rows; otherwise that baseline serves (tomato at short horizons, for example, is best served by plain "last price"). The decision and its evidence are written to `data/models/champion.json`. Retraining later reuses the same gate: a new model replaces the champion only if it wins.
+
+## Week 3: serving
+
+```bash
+python -m mandi.predict                                   # every series x horizon -> data/predictions/<date>.parquet
+python -m mandi.predict --crop onion --market indore --horizon 3
+uvicorn mandi.api:create_app --factory --port 8000        # or: make serve
+curl "http://localhost:8000/forecast?crop=onion&market=indore&horizon=3"
+```
+
+| Endpoint | Returns |
+|---|---|
+| `GET /forecast` | P10 / P50 / P90 in INR per quintal, target date, the model that answered, backtest evidence, data age, warnings |
+| `GET /markets?crop=` | markets with forecasts |
+| `GET /champions` | which model serves each crop and horizon, and why |
+| `GET /health` | data freshness, model counts |
+| `POST /admin/reload` | pick up new models or data after a retrain |
+
+The champion decides the forecaster. Serving builds features with the training code (`build_frame(live=True)`, with a test that a live row equals the training row for the same origin), so the two cannot drift apart. If a champion's model file is missing, or the market was not in training, the forecast falls back to the best baseline and is marked `degraded`. Stale data (latest report older than 5 days) and outlier latest prices come back as warnings.
+
+Next: Telegram bot (Hindi/English) on top of this API, then the daily Prefect flow and monitoring.

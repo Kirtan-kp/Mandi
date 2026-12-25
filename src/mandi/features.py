@@ -45,7 +45,8 @@ def festival_gaps(dates: pd.Series, festivals: np.ndarray) -> tuple[np.ndarray, 
     return np.minimum(to_next, FESTIVAL_CAP), np.minimum(since, FESTIVAL_CAP)
 
 
-def _series_frame(g: pd.DataFrame, horizons, min_history: int, festivals: np.ndarray) -> pd.DataFrame:
+def _series_frame(g: pd.DataFrame, horizons, min_history: int, festivals: np.ndarray,
+                  live: bool = False) -> pd.DataFrame:
     g = g.sort_values("date")
     cal = pd.date_range(g["date"].min(), g["date"].max(), freq="D")
     price = g.set_index("date")["modal_price"].reindex(cal)
@@ -70,12 +71,14 @@ def _series_frame(g: pd.DataFrame, horizons, min_history: int, festivals: np.nda
     f["suspect_origin"] = flag
     f["_ma7"] = price.rolling(7, min_periods=1).mean()
     origin_ok = reported & (np.arange(len(cal)) >= min_history)
+    if live:                                   # serving: only the latest report, target unknown
+        origin_ok &= pd.Series(cal == g["date"].max(), index=cal)
 
     parts = []
     for h in horizons:
         x = f[origin_ok].copy()
         tgt = price.shift(-h)[origin_ok]
-        keep = tgt.notna()
+        keep = pd.Series(True, index=tgt.index) if live else tgt.notna()
         x, tgt = x[keep], tgt[keep]
         x["horizon"] = h
         x["target"] = tgt
@@ -94,11 +97,12 @@ def _series_frame(g: pd.DataFrame, horizons, min_history: int, festivals: np.nda
 
 
 def build_frame(daily: pd.DataFrame, horizons=(1, 3, 7), min_history: int = 28,
-                festivals: np.ndarray | None = None) -> pd.DataFrame:
+                festivals: np.ndarray | None = None, live: bool = False) -> pd.DataFrame:
+    """live=True: one row per series and horizon for its LATEST report (target NaN), for serving."""
     festivals = load_festivals() if festivals is None else festivals
     parts = []
     for (crop, market), g in daily.groupby(["commodity_key", "market_key"], sort=True):
-        p = _series_frame(g, horizons, min_history, festivals)
+        p = _series_frame(g, horizons, min_history, festivals, live)
         p.insert(0, "market_key", market)
         p.insert(0, "commodity_key", crop)
         parts.append(p)

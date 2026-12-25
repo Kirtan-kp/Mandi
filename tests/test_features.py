@@ -81,3 +81,21 @@ def test_pred_columns_are_scored_with_the_baselines():
     t = score(f, models_in(f))
     oracle = t[t["model"] == "oracle"].iloc[0]
     assert oracle["wape"] == 0 and oracle["vs_naive"] == 0 and oracle["dir"] == 1.0
+
+
+def test_live_features_match_training_features_for_the_same_origin():
+    """Train/serve skew guard: the serving row for origin D equals the training row for D."""
+    rng = np.random.default_rng(1)
+    prices = list(2000 * np.exp(np.cumsum(rng.normal(0, 0.01, 120))))
+    prices[70] = np.nan
+    d = _daily(prices)
+    full = build_frame(d, horizons=(1, 3), festivals=FEST)
+    origin = pd.Timestamp("2026-01-01") + pd.Timedelta(days=90)
+    live = build_frame(d[d["date"] <= origin], horizons=(1, 3), festivals=FEST, live=True)
+    assert len(live) == 2 and live["target"].isna().all() and (live["date"] == origin).all()
+    from mandi.features import FEATURES
+    for h in (1, 3):
+        a = full[(full["date"] == origin) & (full["horizon"] == h)].iloc[0]
+        b = live[live["horizon"] == h].iloc[0]
+        for col in FEATURES + ["base_ma7", "base_naive", "last"]:
+            assert a[col] == b[col] or (np.isnan(a[col]) and np.isnan(b[col])), col
