@@ -1,4 +1,4 @@
-.PHONY: install test health backfill-bulk backfill-live coverage clean-data train predict serve
+.PHONY: install test health backfill-bulk backfill-live coverage clean-data train predict serve bot pipeline
 
 install:
 	pip install -r requirements.txt
@@ -29,3 +29,9 @@ predict:
 
 serve:
 	PYTHONPATH=src uvicorn mandi.api:create_app --factory --port 8000
+
+bot:
+	PYTHONPATH=src python -m mandi.bot
+
+pipeline:
+	PYTHONPATH=src python -m mandi.pipeline

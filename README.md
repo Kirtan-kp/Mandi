@@ -98,4 +98,53 @@ curl "http://localhost:8000/forecast?crop=onion&market=indore&horizon=3"
 
 The champion decides the forecaster. Serving builds features with the training code (`build_frame(live=True)`, with a test that a live row equals the training row for the same origin), so the two cannot drift apart. If a champion's model file is missing, or the market was not in training, the forecast falls back to the best baseline and is marked `degraded`. Stale data (latest report older than 5 days) and outlier latest prices come back as warnings.
 
-Next: Telegram bot (Hindi/English) on top of this API, then the daily Prefect flow and monitoring.
+## Week 3: Telegram bot
+
+```bash
+# 1. create a bot with @BotFather on Telegram, put TELEGRAM_BOT_TOKEN=<token> in .env
+# 2. keep the API running (make serve), then in a second terminal:
+python -m mandi.bot          # or: make bot
+```
+
+Ask in free text, Devanagari or Roman: `onion indore 3 days`, `pyaz indore 3 din`, `प्याज़ इंदौर कल`, `गेहूं उज्जैन हफ्ते`. The bot answers in Hindi when the question contains Devanagari, otherwise English. It never computes a forecast itself: it parses the question (crop, market, horizon; 2 days rounds up to the 3-day model, over 7 caps at 7), calls `GET /forecast`, and words the result with the last price, forecast, P10-P90 range, typical backtest error and a "not a guarantee" line. Missing crop or market gets a question back, not a guess. If the API is down it says so; the token is redacted from every error.
+
+## Week 4: daily pipeline
+
+```bash
+python -m mandi.pipeline                 # ingest -> gates -> clean -> promote -> forecast -> reload API
+python -m mandi.flow --serve             # optional: schedule it with Prefect (pip install prefect)
+```
+
+```text
+ingest ─ day_counts ─ clean (data/staging) ─ quality_gate ─ promote ─ forecast ─ reload_api
+ (retry)  (warn only)                         (blocks)       (keeps *.prev)
+```
+
+New data is cleaned into `data/staging` and compared with what is being served. If a gate fails the live files are not touched, the run is marked failed, and (with `ALERT_CHAT_ID` and the bot token in `.env`) an alert goes to Telegram. Gates live in `config/pipeline.yaml`: quarantine rate and its jump versus the last run, shrinkage of the clean table, suspect-day share, lost series. Partial or empty days only warn and are re-fetched on the next run (`refresh_days`). Every run writes `data/reports/pipeline/<time>.json` and `latest.json`.
+
+Fault-injection tests (`tests/test_pipeline.py`) feed the pipeline a day of garbage prices and a full source outage and assert that the live data and forecasts do not change and an alert is sent, then that the next healthy run recovers.
+
+Schedule on Windows (daily 19:30), from PowerShell in the project folder:
+
+```powershell
+schtasks /Create /SC DAILY /ST 19:30 /TN "MandiDaily" /TR "cmd /c cd /d %CD% && .venv\Scripts\python.exe -m mandi.pipeline >> data\pipeline.log 2>&1"
+```
+
+## Week 4: monitoring
+
+```bash
+python -m mandi.monitor        # also runs as the last step of the daily pipeline
+curl http://localhost:8000/metrics
+```
+
+Every forecast the pipeline makes is kept (`data/predictions/`). Once the target day's price arrives, the monitor joins the two (`data/monitoring/evaluated.parquet`) and, over the last 28 days of target dates, computes live WAPE, P10-P90 coverage, bias and `vs_naive` (our error divided by the "last price" error). Each crop and horizon gets a status against its backtest:
+
+| Status | When |
+|---|---|
+| `insufficient_data` | fewer than 30 scored forecasts in the window |
+| `watch` | live error 1.25x the backtest, or coverage under 70%, or a baseline champion losing to naive |
+| `degraded` | live error 1.5x the backtest, coverage under 60%, or lgbm losing to naive |
+
+Drift is the population stability index of daily log price changes, last 28 days versus the year before (above 0.25 is major). A crop is recommended for retraining when any of its forecasts is degraded, or drift is major while one is on watch; the daily pipeline then warns and sends a Telegram alert. `/metrics` exposes request counts and the live numbers in Prometheus format (labels never come from user input), ready for a Grafana dashboard.
+
+Next: drift-triggered retraining that promotes a new model only if it passes the champion gate, then Docker, CI and a Grafana dashboard.

@@ -40,6 +40,7 @@ def land(
     progress: Callable[[str], None] = lambda msg: print(msg, flush=True),
     max_consecutive_failures: int = 5,
     verify: bool = False,
+    today: dt.date | None = None,
 ) -> tuple[int, int, list[dt.date]]:
     """Returns (rows_landed, day_files_written, failed_days)."""
     rows = files = 0
@@ -51,7 +52,7 @@ def land(
             files += write_raw(frame, raw_root)
         return rows, files, failed
 
-    today = dt.date.today()
+    today = today or dt.date.today()
     end = end or today
     start = start or end - dt.timedelta(days=refresh_days - 1)
     refresh_from = today - dt.timedelta(days=refresh_days)

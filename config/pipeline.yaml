@@ -1,0 +1,19 @@
+# Daily refresh settings (python -m mandi.pipeline). Gates decide whether new data may replace the live data.
+source: datagov_variety
+refresh_days: 5               # re-fetch this many recent days every run (late reports, partial days)
+api_url: http://127.0.0.1:8000
+paths:
+  raw: data/raw
+  data: data
+  models: data/models
+  selection: config/selected_series.yaml
+  scope: config/scope.yaml
+  aliases: config/aliases.yaml
+gates:
+  partial_day_ratio: 0.5      # a day with < 50% of the trailing median row count is marked provisional
+  trailing_days: 28
+  max_quarantine_rate: 0.03   # new data may not quarantine more than this share of rows ...
+  max_quarantine_jump: 2.0    # ... nor more than this multiple of the previous run's rate
+  max_daily_rows_drop: 0.02   # the clean table may not shrink by more than 2%
+  max_suspect_share: 0.03
+  min_series: 1.0             # share of the previous run's series that must still exist

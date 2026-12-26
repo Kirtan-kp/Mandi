@@ -160,6 +160,25 @@ def clean(
     return daily, quarantine, report
 
 
+def run_clean(raw_root, selection_path, scope_path, aliases_path, out_dir,
+              jump_ratio: float = 8.0, modal_tol: float = 0.10, aggregate: str = "median_all") -> dict | None:
+    """Raw -> clean + quarantine + report under out_dir. Returns the report (None if there is no raw data)."""
+    scope = yaml.safe_load(open(scope_path))
+    raw = read_raw(raw_root)
+    if raw.empty:
+        return None
+    daily, quarantine, report = clean(
+        raw, load_selection(selection_path), load_aliases(aliases_path), scope["state"],
+        jump_ratio, modal_tol, aggregate)
+    root = Path(out_dir)
+    for sub in ("clean", "quarantine", "reports"):
+        (root / sub).mkdir(parents=True, exist_ok=True)
+    daily.to_parquet(root / "clean" / "daily_prices.parquet", index=False)
+    quarantine.to_parquet(root / "quarantine" / "quarantine.parquet", index=False)
+    (root / "reports" / "validation_report.json").write_text(json.dumps(report, indent=2))
+    return report
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--raw-root", default="data/raw")
@@ -175,23 +194,12 @@ def main(argv=None) -> int:
                     help="how far modal may sit outside [min, max] before the row is quarantined")
     args = ap.parse_args(argv)
 
-    scope = yaml.safe_load(open(args.scope))
-    raw = read_raw(args.raw_root)
-    if raw.empty:
+    report = run_clean(args.raw_root, args.selection, args.scope, args.aliases, args.data_dir,
+                       args.jump_ratio, args.modal_tol, args.aggregate)
+    if report is None:
         print("no raw data; run mandi.backfill first")
         return 1
-    daily, quarantine, report = clean(
-        raw, load_selection(args.selection), load_aliases(args.aliases), scope["state"],
-        args.jump_ratio, args.modal_tol, args.aggregate)
-
     root = Path(args.data_dir)
-    (root / "clean").mkdir(parents=True, exist_ok=True)
-    (root / "quarantine").mkdir(parents=True, exist_ok=True)
-    (root / "reports").mkdir(parents=True, exist_ok=True)
-    daily.to_parquet(root / "clean" / "daily_prices.parquet", index=False)
-    quarantine.to_parquet(root / "quarantine" / "quarantine.parquet", index=False)
-    (root / "reports" / "validation_report.json").write_text(json.dumps(report, indent=2))
-
     print(f"rows in scope        {report['rows_in_scope']:>10,}   (ignored: {report['rows_out_of_scope']:,} other markets/crops)")
     print(f"quarantined          {report['rows_quarantined']:>10,}   ({report['quarantine_rate']:.2%})")
     for reason, n in report["quarantine_by_reason"].items():

@@ -142,3 +142,14 @@ def test_batch_forecast_covers_every_series_and_horizon(env):
     df = fc.forecast_all()
     assert len(df) == 2 * 3 * 3 and not df["degraded"].any()
     assert (df["p10"] <= df["p50"]).all() and (df["p50"] <= df["p90"]).all()
+
+
+def test_metrics_endpoint_counts_requests_without_minting_labels_from_user_input(env, tmp_path, monkeypatch):
+    fc, models, daily_path, client = env
+    client.get("/forecast", params={"crop": "wheat", "market": "indore", "horizon": 1})
+    client.get("/forecast", params={"crop": "junk-1", "market": "x", "horizon": 1})
+    client.get("/forecast", params={"crop": "junk-2", "market": "x", "horizon": 1})
+    text = client.get("/metrics").text
+    assert 'mandi_forecast_requests_total{crop="wheat",horizon="1",model="lgbm",outcome="ok"} 1.0' in text
+    assert 'crop="invalid",horizon="invalid",model="none",outcome="error_404"} 2.0' in text
+    assert "junk" not in text

@@ -136,6 +136,9 @@ class Forecaster:
         stale = (self._today() - row["date"].date()).days
         if stale > STALE_WARN_DAYS:
             warnings.append(f"latest report is {stale} days old; the forecast is relative to that date")
+        if row["target_date"].date() < self._today():
+            warnings.append(f"the forecast date has already passed ({stale} days since the last report); "
+                            "treat this as out of date")
         if bool(row["suspect_origin"]):
             warnings.append("the latest reported price looks like an outlier, so this forecast is less reliable")
         r = lambda v: None if v is None else round(float(v), 1)
