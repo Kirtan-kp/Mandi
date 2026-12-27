@@ -233,3 +233,47 @@ def test_monitor_step_is_ok_with_no_history_and_never_fails_the_run(env):
         raise ValueError("bad parquet")
     r = run_daily(cfg, src, D0, predict, reload, None, boom)
     assert r["steps"][-1]["status"] == "warn" and r["status"] == "warn"
+
+
+REC = {"scored": 120, "series": {"onion_h3": {"status": "degraded"}}, "retrain_recommended": ["onion"]}
+
+
+def test_retrain_step_runs_when_recommended_and_refreshes_forecasts_and_api(env):
+    cfg, src, calls, predict, reload, _ = env
+    seen = []
+
+    def retrain(crops):
+        seen.append(crops)
+        return {"changed": ["onion_h3"], "decisions": [{"key": "onion_h3", "action": "promote"},
+                                                       {"key": "onion_h1", "action": "keep"}]}
+    r = run_daily(cfg, src, D0, predict, reload, lambda t: calls["alerts"].append(t), lambda: REC, retrain)
+    step = [s for s in r["steps"] if s["step"] == "retrain"][0]
+    assert seen == [["onion"]] and step["status"] == "ok" and "onion_h3 (promote)" in step["detail"]
+    assert calls["predict"] == 2 and calls["reload"] == 2                   # once normally, once after the retrain
+    assert any(a.startswith("mandi retrain: onion_h3 -> promote") for a in calls["alerts"])
+
+
+def test_retrain_that_keeps_everything_does_not_refresh_or_alert(env):
+    cfg, src, calls, predict, reload, _ = env
+    r = run_daily(cfg, src, D0, predict, reload, lambda t: calls["alerts"].append(t), lambda: REC,
+                  lambda crops: {"changed": [], "decisions": [{"key": "onion_h3", "action": "keep"}]})
+    step = [s for s in r["steps"] if s["step"] == "retrain"][0]
+    assert "kept the current models" in step["detail"] and calls["predict"] == 1
+    assert not any(a.startswith("mandi retrain") for a in calls["alerts"])
+
+
+def test_retrain_is_skipped_when_disabled_or_not_recommended_and_its_failure_only_warns(env):
+    cfg, src, calls, predict, reload, _ = env
+    cfg["auto_retrain"] = False
+    r = run_daily(cfg, src, D0, predict, reload, None, lambda: REC, lambda c: 1 / 0)
+    assert not any(s["step"] == "retrain" for s in r["steps"])
+    cfg["auto_retrain"] = True
+    ok = {"scored": 120, "series": {}, "retrain_recommended": []}
+    r = run_daily(cfg, src, D0, predict, reload, None, lambda: ok, lambda c: 1 / 0)
+    assert not any(s["step"] == "retrain" for s in r["steps"])
+
+    def boom(crops):
+        raise RuntimeError("no models")
+    r = run_daily(cfg, src, D0, predict, reload, None, lambda: REC, boom)
+    step = [s for s in r["steps"] if s["step"] == "retrain"][0]
+    assert step["status"] == "warn" and "models unchanged" in step["detail"] and r["status"] == "warn"

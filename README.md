@@ -147,4 +147,57 @@ Every forecast the pipeline makes is kept (`data/predictions/`). Once the target
 
 Drift is the population stability index of daily log price changes, last 28 days versus the year before (above 0.25 is major). A crop is recommended for retraining when any of its forecasts is degraded, or drift is major while one is on watch; the daily pipeline then warns and sends a Telegram alert. `/metrics` exposes request counts and the live numbers in Prometheus format (labels never come from user input), ready for a Grafana dashboard.
 
-Next: drift-triggered retraining that promotes a new model only if it passes the champion gate, then Docker, CI and a Grafana dashboard.
+## Week 5: retraining with a promotion gate
+
+```bash
+python -m mandi.retrain --crops onion --dry-run   # evaluate a challenger, change nothing
+python -m mandi.retrain                           # crops the monitor recommends
+python -m mandi.retrain --rollback                # restore the models archived before the last change
+```
+
+When monitoring recommends a crop (and `auto_retrain: true` in `config/pipeline.yaml`), the daily pipeline calls this. For every horizon of the crop, on the last 28 days of origins:
+
+| Compared | What it is |
+|---|---|
+| challenger | new LightGBM models trained only on rows whose target day is before the holdout |
+| served | whatever is deployed (lgbm, moving average or naive) |
+| baselines | naive and 7-day moving average |
+
+* **promote** if the challenger's MAE is more than 2% below the best of served, naive and ma7, and its interval coverage is at least 60%. The promoted models are refit on all data.
+* **demote** to the better baseline if the served model is more than 5% worse than it and the challenger does not beat it either.
+* **keep** otherwise, including when the holdout has under 100 rows.
+
+Before anything changes, `manifest.json`, `champion.json` and the affected model files are copied to `data/models/archive/<time>/`; `--rollback` restores them. Each champion record carries `version`, `promoted_at` and `previous_model`, and every decision is appended to `data/models/retrain_log.jsonl`. After a change the pipeline re-forecasts, reloads the API and sends a Telegram alert.
+
+## Week 5: replay of the 2023-24 onion export-ban shock
+
+```
+python -m mandi.replay --crop onion --t0 2023-11-01 --shock-date 2023-12-08
+```
+
+Deploys models trained only on data before `t0`, then steps through history day by day with two arms in a temporary models directory:
+
+* **frozen**: the deployed models never change.
+* **loop**: weekly monitor; when it flags `watch`/`degraded` (14-day cooldown), the retrain gate runs and promotes, demotes or keeps.
+
+It reports the timeline (first watch/degraded, every gate decision) and WAPE for frozen, loop and naive by window around the shock, and writes `data/replay/<crop>_replay.json` and a PNG (needs matplotlib). The shock date is the reported export-ban announcement; verify it against your own price series. `--min-holdout-rows` defaults to 100.
+
+### Result on real onion data (MP, deployed 2023-11-01, replayed to 2026-12-25)
+
+| window | frozen | loop | naive |
+|---|---|---|---|
+| before shock | 21.8% | 21.8% | 19.6% |
+| 0-30 days after | 60.9% | 60.9% | 46.4% |
+| 30-90 days after | 39.8% | 41.0% | 44.7% |
+| 90+ days after | 26.7% | 20.2% | 21.9% |
+| all | 27.1% | 20.8% | 22.4% |
+
+Read it honestly:
+
+* Drift turned major 30 days before the shock date and the first watch/degraded flag came 5 days after it. Detection works.
+* The loop does **not** rescue the weeks right after the shock (it is slightly worse in the 30-90 day window). Nothing trained on pre-shock data handles a 60% error spike, and the gate needs 90 days of recent evidence to act.
+* Its value is over the long run: overall error falls from 27.1% to 20.8%, and it ends up better than naive (22.4%) where the frozen models are not. The frozen arm is a three-year-old model, so that comparison is deliberately a worst case for "never retrain".
+* With a 28-day holdout the gate kept every time because it had under 100 rows to judge on, which is why `--holdout-days` defaults to 90 here. The 100-row minimum was not lowered.
+* This is one crop on one history. The gate thresholds were not tuned to this run.
+
+Next: Docker, CI and a Grafana dashboard.

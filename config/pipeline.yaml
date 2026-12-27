@@ -2,6 +2,7 @@
 source: datagov_variety
 refresh_days: 5               # re-fetch this many recent days every run (late reports, partial days)
 api_url: http://127.0.0.1:8000
+auto_retrain: true            # when monitoring recommends it, evaluate a challenger and promote only on evidence
 paths:
   raw: data/raw
   data: data

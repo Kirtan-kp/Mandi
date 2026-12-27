@@ -170,6 +170,26 @@ def choose_champions(table: pd.DataFrame, intervals: pd.DataFrame, margin: float
     return champs
 
 
+def fit_and_save(g: pd.DataFrame, crop: str, h: int, out_dir: Path, end: pd.Timestamp,
+                 params: dict | None = None, min_train: int = MIN_TRAIN, cal_days: int = 120,
+                 min_cal: int = 50) -> dict:
+    """Fit P10/P50/P90 on every row of g, save the three model files, return the manifest entry."""
+    cal = calibrate(g, end, cal_days, params, min_train, min_cal)
+    markets = {m: int(c) for m, c in g.groupby("market_key")["market_code"].first().items()}
+    entry = {"markets": markets, "trained_through": g["target_date"].max().date().isoformat(), "interval": {
+        "lgbm_margin_log": round(cal["margin"], 6),
+        "ma7_log_q10": None if np.isnan(cal["ma7_lo"]) else round(cal["ma7_lo"], 6),
+        "ma7_log_q90": None if np.isnan(cal["ma7_hi"]) else round(cal["ma7_hi"], 6),
+        "naive_log_q10": None if np.isnan(cal["naive_lo"]) else round(cal["naive_lo"], 6),
+        "naive_log_q90": None if np.isnan(cal["naive_hi"]) else round(cal["naive_hi"], 6),
+        "n_cal": cal["n_cal"]}}
+    for q, model in fit_quantiles(g, params).items():
+        name = f"{crop}_h{int(h)}_q{int(q * 100)}.txt"
+        model.booster_.save_model(str(out_dir / name))
+        entry[f"q{int(q * 100)}"] = name
+    return entry
+
+
 def save_models(frame: pd.DataFrame, out_dir: Path, params: dict | None = None,
                 min_train: int = MIN_TRAIN, cal_days: int = 120, min_cal: int = 50) -> dict:
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -178,21 +198,9 @@ def save_models(frame: pd.DataFrame, out_dir: Path, params: dict | None = None,
     manifest = {"features": COLS, "quantiles": list(QUANTILES), "models": {},
                 "trained_on_targets_through": frame["target_date"].max().date().isoformat()}
     for (crop, h), g in frame.groupby(["commodity_key", "horizon"]):
-        if len(g) < min_train:
-            continue
-        cal = calibrate(g, end, cal_days, params, min_train, min_cal)
-        markets = {m: int(c) for m, c in g.groupby("market_key")["market_code"].first().items()}
-        entry = manifest["models"].setdefault(f"{crop}_h{int(h)}", {"markets": markets})
-        entry["interval"] = {"lgbm_margin_log": round(cal["margin"], 6),
-                             "ma7_log_q10": None if np.isnan(cal["ma7_lo"]) else round(cal["ma7_lo"], 6),
-                             "ma7_log_q90": None if np.isnan(cal["ma7_hi"]) else round(cal["ma7_hi"], 6),
-                             "naive_log_q10": None if np.isnan(cal["naive_lo"]) else round(cal["naive_lo"], 6),
-                             "naive_log_q90": None if np.isnan(cal["naive_hi"]) else round(cal["naive_hi"], 6),
-                             "n_cal": cal["n_cal"]}
-        for q, model in fit_quantiles(g, params).items():
-            name = f"{crop}_h{int(h)}_q{int(q * 100)}.txt"
-            model.booster_.save_model(str(out_dir / name))
-            entry[f"q{int(q * 100)}"] = name
+        if len(g) >= min_train:
+            manifest["models"][f"{crop}_h{int(h)}"] = fit_and_save(g, crop, int(h), out_dir, end, params,
+                                                                   min_train, cal_days, min_cal)
     (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2))
     return manifest
 

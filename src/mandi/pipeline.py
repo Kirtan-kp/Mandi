@@ -8,6 +8,10 @@ served; if a gate fails the live files are left untouched (yesterday's data keep
 is reported as failed and, if ALERT_CHAT_ID is set, an alert goes to Telegram. Passing data replaces
 the live files and the previous version is kept as *.prev.parquet for rollback.
 
+After forecasting, the monitor joins earlier forecasts to actual prices; when it recommends retraining a
+crop (and auto_retrain is true) mandi.retrain evaluates a challenger on a holdout and promotes, demotes
+or keeps, then forecasts and the API are refreshed.
+
 Gates (config/pipeline.yaml): quarantine rate and its jump versus the previous run, shrinkage of the
 clean table, share of suspect days, loss of series. Partial or empty days from the source only warn
 and are re-fetched on the next run (refresh_days).
@@ -44,6 +48,7 @@ def load_config(path: str | Path = "config/pipeline.yaml") -> dict:
     cfg.setdefault("source", "datagov_variety")
     cfg.setdefault("refresh_days", 5)
     cfg.setdefault("api_url", "http://127.0.0.1:8000")
+    cfg.setdefault("auto_retrain", True)
     cfg["paths"] = {"raw": "data/raw", "data": "data", "models": "data/models",
                     "selection": "config/selected_series.yaml", "scope": "config/scope.yaml",
                     "aliases": "config/aliases.yaml", **cfg.get("paths", {})}
@@ -118,7 +123,7 @@ class Run:
 
 
 def run_daily(cfg: dict, source, today: dt.date | None = None, predict_fn=None, reload_fn=None,
-              notify_fn=None, monitor_fn=None) -> dict:
+              notify_fn=None, monitor_fn=None, retrain_fn=None) -> dict:
     """Run every step; returns the run report (also written to data/reports/pipeline/)."""
     today = today or dt.date.today()
     P, G = cfg["paths"], cfg["gates"]
@@ -240,6 +245,31 @@ def run_daily(cfg: dict, source, today: dt.date | None = None, predict_fn=None, 
                               + ". Degraded: " + (", ".join(bad) or "none"))
                 except Exception:
                     pass
+            # 9 retrain: challenger vs served on a holdout; promote, demote or keep
+            if rep["retrain_recommended"] and retrain_fn is not None and cfg.get("auto_retrain", True):
+                try:
+                    res = retrain_fn(rep["retrain_recommended"])
+                except Exception as e:
+                    run.step("retrain", "warn", f"retraining failed ({type(e).__name__}: {e}); models unchanged")
+                    return finish()
+                acts = {d["key"]: d["action"] for d in res["decisions"]}
+                changed = res["changed"]
+                run.step("retrain", "ok", ("changed: " + ", ".join(f"{k} ({acts[k]})" for k in changed))
+                         if changed else "evaluated challengers; kept the current models",
+                         decisions=res["decisions"])
+                if changed:
+                    for fn, label in ((predict_fn, "forecast"), (reload_fn, "reload_api")):
+                        if fn is None:
+                            continue
+                        try:
+                            fn()
+                        except Exception as e:
+                            run.step(label + "_2", "warn", f"after retrain: {type(e).__name__}")
+                    if notify_fn:
+                        try:
+                            notify_fn("mandi retrain: " + ", ".join(f"{k} -> {acts[k]}" for k in changed))
+                        except Exception:
+                            pass
     return finish()
 
 
@@ -273,6 +303,15 @@ def make_monitor_fn(cfg: dict, today: dt.date):
     return fn
 
 
+def make_retrain_fn(cfg: dict):
+    def fn(crops):
+        from .retrain import run_retrain
+        P = cfg["paths"]
+        daily = pd.read_parquet(Path(P["data"]) / "clean" / "daily_prices.parquet")
+        return run_retrain(daily, P["models"], crops)
+    return fn
+
+
 def make_notify_fn():
     token, chat = os.getenv("TELEGRAM_BOT_TOKEN", "").strip(), os.getenv("ALERT_CHAT_ID", "").strip()
     if not (token and chat):
@@ -289,7 +328,8 @@ def run_from_config(config: str = "config/pipeline.yaml", sources_path: str = "c
     today = today or dt.date.today()
     source = load_sources(sources_path)[cfg["source"]]
     return run_daily(cfg, source, today, make_predict_fn(cfg, today) if forecast else None,
-                     make_reload_fn(cfg), make_notify_fn(), make_monitor_fn(cfg, today) if forecast else None)
+                     make_reload_fn(cfg), make_notify_fn(), make_monitor_fn(cfg, today) if forecast else None,
+                     make_retrain_fn(cfg) if forecast else None)
 
 
 def main(argv=None) -> int:
