@@ -10,7 +10,7 @@ pytest.importorskip("lightgbm")
 from mandi import replay
 from mandi.features import build_frame
 from mandi.predict import Forecaster
-from mandi.replay import compare_arms, predict_rows, rolling_wape, run_replay, served_bands
+from mandi.replay import compare_arms, predict_rows, rolling_wape, run_replay
 from mandi.train import add_market_code, save_models
 
 FAST = dict(n_estimators=40, num_leaves=7, min_child_samples=10)

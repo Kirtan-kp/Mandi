@@ -3,7 +3,6 @@ import json
 
 import numpy as np
 import pandas as pd
-import pytest
 
 from mandi import monitor
 from mandi.monitor import assess, drift, evaluate, live_metrics, load_predictions, psi, render_metrics, run_monitor

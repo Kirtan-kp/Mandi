@@ -1,0 +1,142 @@
+diff --git a/.dockerignore b/.dockerignore
+new file mode 100644
+index 0000000..022f48d
+--- /dev/null
++++ b/.dockerignore
+@@ -0,0 +1,12 @@
++.git
++.venv
++.env
++data/
++mlruns/
++mlartifacts/
++mlflow.db
++__pycache__/
++*.pyc
++.pytest_cache/
++tests/
++patch-*.patch
+diff --git a/Dockerfile b/Dockerfile
+new file mode 100644
+index 0000000..a2c6485
+--- /dev/null
++++ b/Dockerfile
+@@ -0,0 +1,24 @@
++# One image for every service (api, bot, pipeline); compose picks the command.
++FROM python:3.11-slim
++
++ENV PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
++
++# LightGBM needs the OpenMP runtime
++RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 \
++    && rm -rf /var/lib/apt/lists/*
++
++WORKDIR /app
++COPY requirements.txt .
++RUN pip install -r requirements.txt
++
++COPY pyproject.toml ./
++COPY src ./src
++COPY config ./config
++RUN pip install --no-deps .
++
++# data/ (raw, clean, models, predictions) is a mounted volume, never baked into the image
++RUN useradd --create-home --uid 1000 mandi && mkdir -p /app/data && chown -R mandi /app
++USER mandi
++
++EXPOSE 8000
++CMD ["uvicorn", "mandi.api:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000"]
+diff --git a/README.md b/README.md
+index c8bb8e1..d49f0c4 100644
+--- a/README.md
++++ b/README.md
+@@ -200,4 +200,14 @@ Read it honestly:
+ * With a 28-day holdout the gate kept every time because it had under 100 rows to judge on, which is why `--holdout-days` defaults to 90 here. The 100-row minimum was not lowered.
+ * This is one crop on one history. The gate thresholds were not tuned to this run.
+ 
+-Next: Docker, CI and a Grafana dashboard.
++## Week 6: Docker
++
++```
++docker compose up -d --build     # api on :8000, the Telegram bot, and the daily pipeline
++docker compose logs -f pipeline
++docker compose down
++```
++
++One image serves all three services. `.env` (API key, bot token, optional `ALERT_CHAT_ID`) is read at runtime and never baked into the image; `./data` is mounted at `/app/data`, so data, models and forecasts survive rebuilds. Inside the stack the bot and pipeline reach the API at `http://api:8000` (`MANDI_API_URL`); the bot and pipeline wait for the API health check. The pipeline service runs once at startup and then every 24 hours, so its time of day is the time you started the stack. Train the first models on the host (or `docker compose run --rm api python -m mandi.train`) before expecting forecasts.
++
++Next: CI and a Grafana dashboard.
+diff --git a/docker-compose.yml b/docker-compose.yml
+new file mode 100644
+index 0000000..a395499
+--- /dev/null
++++ b/docker-compose.yml
+@@ -0,0 +1,40 @@
++# docker compose up -d --build
++# Needs a .env next to this file with DATA_GOV_IN_API_KEY, TELEGRAM_BOT_TOKEN (and optionally ALERT_CHAT_ID).
++# State lives in ./data on the host, so containers can be rebuilt freely.
++
++x-mandi: &mandi
++  build: .
++  image: mandi:latest
++  env_file: .env
++  environment:
++    MANDI_API_URL: http://api:8000
++  volumes:
++    - ./data:/app/data
++  restart: unless-stopped
++
++services:
++  api:
++    <<: *mandi
++    ports:
++      - "8000:8000"
++    healthcheck:
++      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
++      interval: 30s
++      timeout: 5s
++      retries: 3
++      start_period: 20s
++
++  bot:
++    <<: *mandi
++    command: ["python", "-m", "mandi.bot"]
++    depends_on:
++      api:
++        condition: service_healthy
++
++  # Runs the daily pipeline, then sleeps a day. The first run starts as soon as the stack comes up.
++  pipeline:
++    <<: *mandi
++    command: ["sh", "-c", "while true; do python -m mandi.pipeline; sleep 86400; done"]
++    depends_on:
++      api:
++        condition: service_healthy
+diff --git a/src/mandi/pipeline.py b/src/mandi/pipeline.py
+index a8c3930..5c0c191 100644
+--- a/src/mandi/pipeline.py
++++ b/src/mandi/pipeline.py
+@@ -48,6 +48,8 @@ def load_config(path: str | Path = "config/pipeline.yaml") -> dict:
+     cfg.setdefault("source", "datagov_variety")
+     cfg.setdefault("refresh_days", 5)
+     cfg.setdefault("api_url", "http://127.0.0.1:8000")
++    if os.getenv("MANDI_API_URL"):  # containers reach the API by service name, not localhost
++        cfg["api_url"] = os.environ["MANDI_API_URL"]
+     cfg.setdefault("auto_retrain", True)
+     cfg["paths"] = {"raw": "data/raw", "data": "data", "models": "data/models",
+                     "selection": "config/selected_series.yaml", "scope": "config/scope.yaml",
+diff --git a/tests/test_pipeline.py b/tests/test_pipeline.py
+index 2afcea9..5e30537 100644
+--- a/tests/test_pipeline.py
++++ b/tests/test_pipeline.py
+@@ -277,3 +277,10 @@ def test_retrain_is_skipped_when_disabled_or_not_recommended_and_its_failure_onl
+     r = run_daily(cfg, src, D0, predict, reload, None, lambda: REC, boom)
+     step = [s for s in r["steps"] if s["step"] == "retrain"][0]
+     assert step["status"] == "warn" and "models unchanged" in step["detail"] and r["status"] == "warn"
++
++
++def test_api_url_env_override(monkeypatch, tmp_path):
++    monkeypatch.delenv("MANDI_API_URL", raising=False)
++    assert load_config(tmp_path / "none.yaml")["api_url"] == "http://127.0.0.1:8000"
++    monkeypatch.setenv("MANDI_API_URL", "http://api:8000")
++    assert load_config(tmp_path / "none.yaml")["api_url"] == "http://api:8000"

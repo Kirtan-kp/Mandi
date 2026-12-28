@@ -48,6 +48,8 @@ def load_config(path: str | Path = "config/pipeline.yaml") -> dict:
     cfg.setdefault("source", "datagov_variety")
     cfg.setdefault("refresh_days", 5)
     cfg.setdefault("api_url", "http://127.0.0.1:8000")
+    if os.getenv("MANDI_API_URL"):  # containers reach the API by service name, not localhost
+        cfg["api_url"] = os.environ["MANDI_API_URL"]
     cfg.setdefault("auto_retrain", True)
     cfg["paths"] = {"raw": "data/raw", "data": "data", "models": "data/models",
                     "selection": "config/selected_series.yaml", "scope": "config/scope.yaml",
@@ -97,9 +99,9 @@ def promote(staging: Path, live: Path) -> None:
         src, dst = staging / sub / name, live / sub / name
         dst.parent.mkdir(parents=True, exist_ok=True)
         if dst.exists():
-            shutil.copy2(dst, dst.with_name(dst.stem + ".prev" + dst.suffix))
+            shutil.copyfile(dst, dst.with_name(dst.stem + ".prev" + dst.suffix))  # no metadata: bind mounts refuse utime
         tmp = dst.with_name(dst.name + ".tmp")
-        shutil.copy2(src, tmp)
+        shutil.copyfile(src, tmp)
         os.replace(tmp, dst)
 
 
@@ -202,7 +204,11 @@ def run_daily(cfg: dict, source, today: dt.date | None = None, predict_fn=None, 
     run.step("quality_gate", "ok", "new data passed every check")
 
     # 5 promote
-    promote(staging, live)
+    try:
+        promote(staging, live)
+    except OSError as e:
+        run.step("promote", "failed", f"could not replace live data ({type(e).__name__}: {e}); live data unchanged or partly updated, check data/clean and *.prev.parquet")
+        return finish()
     shutil.rmtree(staging, ignore_errors=True)
     run.step("promote", "ok", "live data replaced (previous kept as *.prev.parquet)")
 

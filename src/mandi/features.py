@@ -11,7 +11,6 @@ flags so a backtest can score every model on the same rows, with and without fla
 """
 from __future__ import annotations
 
-import datetime as dt
 from pathlib import Path
 
 import numpy as np

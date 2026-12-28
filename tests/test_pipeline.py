@@ -6,7 +6,6 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
-import yaml
 
 from mandi import pipeline
 from mandi.backfill import land
@@ -277,3 +276,29 @@ def test_retrain_is_skipped_when_disabled_or_not_recommended_and_its_failure_onl
     r = run_daily(cfg, src, D0, predict, reload, None, lambda: REC, boom)
     step = [s for s in r["steps"] if s["step"] == "retrain"][0]
     assert step["status"] == "warn" and "models unchanged" in step["detail"] and r["status"] == "warn"
+
+
+def test_api_url_env_override(monkeypatch, tmp_path):
+    monkeypatch.delenv("MANDI_API_URL", raising=False)
+    assert load_config(tmp_path / "none.yaml")["api_url"] == "http://127.0.0.1:8000"
+    monkeypatch.setenv("MANDI_API_URL", "http://api:8000")
+    assert load_config(tmp_path / "none.yaml")["api_url"] == "http://api:8000"
+
+
+def test_promote_permission_error_fails_the_run_instead_of_crashing(env, monkeypatch):
+    import mandi.pipeline as pl
+
+    def denied(staging, live):
+        raise PermissionError(1, "Operation not permitted")
+    monkeypatch.setattr(pl, "promote", denied)
+    r = _run(env, D0)
+    assert r["status"] == "failed" and r["steps"][-1]["step"] == "promote"
+    assert env[2]["alerts"] and env[2]["predict"] == 0
+
+
+def test_promote_does_not_copy_file_metadata(env, monkeypatch):
+    import shutil
+    def no_copy2(*a, **k):
+        raise AssertionError("copy2 touches utime, which bind mounts refuse")
+    monkeypatch.setattr(shutil, "copy2", no_copy2)
+    assert _run(env, D0)["status"] in ("ok", "warn")

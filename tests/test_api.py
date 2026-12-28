@@ -1,6 +1,5 @@
 import datetime as dt
 import json
-import shutil
 
 import numpy as np
 import pandas as pd

@@ -200,4 +200,18 @@ Read it honestly:
 * With a 28-day holdout the gate kept every time because it had under 100 rows to judge on, which is why `--holdout-days` defaults to 90 here. The 100-row minimum was not lowered.
 * This is one crop on one history. The gate thresholds were not tuned to this run.
 
-Next: Docker, CI and a Grafana dashboard.
+## Week 6: Docker
+
+```
+docker compose up -d --build     # api on :8000, the Telegram bot, and the daily pipeline
+docker compose logs -f pipeline
+docker compose down
+```
+
+One image serves all three services. `.env` (API key, bot token, optional `ALERT_CHAT_ID`) is read at runtime and never baked into the image; `./data` is mounted at `/app/data`, so data, models and forecasts survive rebuilds. Inside the stack the bot and pipeline reach the API at `http://api:8000` (`MANDI_API_URL`); the bot and pipeline wait for the API health check. The pipeline service runs once at startup and then every 24 hours, so its time of day is the time you started the stack. Train the first models on the host (or `docker compose run --rm api python -m mandi.train`) before expecting forecasts.
+
+## CI
+
+`.github/workflows/ci.yml` runs on every push to `main` and every pull request: lint (syntax errors, undefined names, unused imports), the full test suite on Python 3.10 and 3.11, then a Docker build with an import smoke test of the image. The API deliberately refuses to start without trained models, so CI does not start it; the API is covered by the test suite.
+
+Next: a Grafana dashboard.

@@ -141,13 +141,13 @@ def run_retrain(daily: pd.DataFrame, models_dir: str | Path, crops: list[str], h
     if plan and not dry_run:
         archive = models_dir / "archive" / now.strftime("%Y%m%d-%H%M%S")
         archive.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(models_dir / "manifest.json", archive / "manifest.json")
-        shutil.copy2(models_dir / "champion.json", archive / "champion.json")
+        shutil.copyfile(models_dir / "manifest.json", archive / "manifest.json")
+        shutil.copyfile(models_dir / "champion.json", archive / "champion.json")
         for d in plan:
             for q in ("q10", "q50", "q90"):
                 f = models_dir / manifest["models"][d["key"]][q]
                 if f.exists():
-                    shutil.copy2(f, archive / f.name)
+                    shutil.copyfile(f, archive / f.name)
         for e in manifest["models"].values():          # pin each model's own cutoff before the global date moves
             e.setdefault("trained_through", manifest["trained_on_targets_through"])
         for d in plan:
@@ -202,7 +202,7 @@ def rollback(models_dir: str | Path) -> str | None:
         return None
     arc = candidates[-1]
     for f in arc.iterdir():
-        shutil.copy2(f, models_dir / f.name)
+        shutil.copyfile(f, models_dir / f.name)
     arc.rename(arc.with_name(arc.name + ".restored"))
     with open(models_dir / "retrain_log.jsonl", "a") as fh:
         fh.write(json.dumps({"time": dt.datetime.now().isoformat(timespec="seconds"), "rollback_of": arc.name}) + "\n")

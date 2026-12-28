@@ -20,7 +20,6 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import yaml
 
 from .features import build_frame, load_festivals
 from .normalize import load_aliases, make_key, market_key

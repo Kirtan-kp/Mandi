@@ -1,0 +1,86 @@
+diff --git a/src/mandi/pipeline.py b/src/mandi/pipeline.py
+index 5c0c191..4a9e7f0 100644
+--- a/src/mandi/pipeline.py
++++ b/src/mandi/pipeline.py
+@@ -99,9 +99,9 @@ def promote(staging: Path, live: Path) -> None:
+         src, dst = staging / sub / name, live / sub / name
+         dst.parent.mkdir(parents=True, exist_ok=True)
+         if dst.exists():
+-            shutil.copy2(dst, dst.with_name(dst.stem + ".prev" + dst.suffix))
++            shutil.copyfile(dst, dst.with_name(dst.stem + ".prev" + dst.suffix))  # no metadata: bind mounts refuse utime
+         tmp = dst.with_name(dst.name + ".tmp")
+-        shutil.copy2(src, tmp)
++        shutil.copyfile(src, tmp)
+         os.replace(tmp, dst)
+ 
+ 
+@@ -204,7 +204,11 @@ def run_daily(cfg: dict, source, today: dt.date | None = None, predict_fn=None,
+     run.step("quality_gate", "ok", "new data passed every check")
+ 
+     # 5 promote
+-    promote(staging, live)
++    try:
++        promote(staging, live)
++    except OSError as e:
++        run.step("promote", "failed", f"could not replace live data ({type(e).__name__}: {e}); live data unchanged or partly updated, check data/clean and *.prev.parquet")
++        return finish()
+     shutil.rmtree(staging, ignore_errors=True)
+     run.step("promote", "ok", "live data replaced (previous kept as *.prev.parquet)")
+ 
+diff --git a/src/mandi/retrain.py b/src/mandi/retrain.py
+index 2564b0f..d187072 100644
+--- a/src/mandi/retrain.py
++++ b/src/mandi/retrain.py
+@@ -141,13 +141,13 @@ def run_retrain(daily: pd.DataFrame, models_dir: str | Path, crops: list[str], h
+     if plan and not dry_run:
+         archive = models_dir / "archive" / now.strftime("%Y%m%d-%H%M%S")
+         archive.mkdir(parents=True, exist_ok=True)
+-        shutil.copy2(models_dir / "manifest.json", archive / "manifest.json")
+-        shutil.copy2(models_dir / "champion.json", archive / "champion.json")
++        shutil.copyfile(models_dir / "manifest.json", archive / "manifest.json")
++        shutil.copyfile(models_dir / "champion.json", archive / "champion.json")
+         for d in plan:
+             for q in ("q10", "q50", "q90"):
+                 f = models_dir / manifest["models"][d["key"]][q]
+                 if f.exists():
+-                    shutil.copy2(f, archive / f.name)
++                    shutil.copyfile(f, archive / f.name)
+         for e in manifest["models"].values():          # pin each model's own cutoff before the global date moves
+             e.setdefault("trained_through", manifest["trained_on_targets_through"])
+         for d in plan:
+@@ -202,7 +202,7 @@ def rollback(models_dir: str | Path) -> str | None:
+         return None
+     arc = candidates[-1]
+     for f in arc.iterdir():
+-        shutil.copy2(f, models_dir / f.name)
++        shutil.copyfile(f, models_dir / f.name)
+     arc.rename(arc.with_name(arc.name + ".restored"))
+     with open(models_dir / "retrain_log.jsonl", "a") as fh:
+         fh.write(json.dumps({"time": dt.datetime.now().isoformat(timespec="seconds"), "rollback_of": arc.name}) + "\n")
+diff --git a/tests/test_pipeline.py b/tests/test_pipeline.py
+index 5e30537..512a5ef 100644
+--- a/tests/test_pipeline.py
++++ b/tests/test_pipeline.py
+@@ -284,3 +284,22 @@ def test_api_url_env_override(monkeypatch, tmp_path):
+     assert load_config(tmp_path / "none.yaml")["api_url"] == "http://127.0.0.1:8000"
+     monkeypatch.setenv("MANDI_API_URL", "http://api:8000")
+     assert load_config(tmp_path / "none.yaml")["api_url"] == "http://api:8000"
++
++
++def test_promote_permission_error_fails_the_run_instead_of_crashing(env, monkeypatch):
++    import mandi.pipeline as pl
++
++    def denied(staging, live):
++        raise PermissionError(1, "Operation not permitted")
++    monkeypatch.setattr(pl, "promote", denied)
++    r = _run(env, D0)
++    assert r["status"] == "failed" and r["steps"][-1]["step"] == "promote"
++    assert env[2]["alerts"] and env[2]["predict"] == 0
++
++
++def test_promote_does_not_copy_file_metadata(env, monkeypatch):
++    import shutil
++    def no_copy2(*a, **k):
++        raise AssertionError("copy2 touches utime, which bind mounts refuse")
++    monkeypatch.setattr(shutil, "copy2", no_copy2)
++    assert _run(env, D0)["status"] in ("ok", "warn")

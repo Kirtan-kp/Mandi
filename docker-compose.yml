@@ -1,0 +1,40 @@
+# docker compose up -d --build
+# Needs a .env next to this file with DATA_GOV_IN_API_KEY, TELEGRAM_BOT_TOKEN (and optionally ALERT_CHAT_ID).
+# State lives in ./data on the host, so containers can be rebuilt freely.
+
+x-mandi: &mandi
+  build: .
+  image: mandi:latest
+  env_file: .env
+  environment:
+    MANDI_API_URL: http://api:8000
+  volumes:
+    - ./data:/app/data
+  restart: unless-stopped
+
+services:
+  api:
+    <<: *mandi
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  bot:
+    <<: *mandi
+    command: ["python", "-m", "mandi.bot"]
+    depends_on:
+      api:
+        condition: service_healthy
+
+  # Runs the daily pipeline, then sleeps a day. The first run starts as soon as the stack comes up.
+  pipeline:
+    <<: *mandi
+    command: ["sh", "-c", "while true; do python -m mandi.pipeline; sleep 86400; done"]
+    depends_on:
+      api:
+        condition: service_healthy
