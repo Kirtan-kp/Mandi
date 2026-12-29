@@ -24,6 +24,20 @@ from .monitor import render_metrics
 from .predict import ForecastError, Forecaster
 
 
+def render_serving_metrics(fc) -> bytes:
+    """What is being served right now: the champion per series and how old the data is."""
+    from prometheus_client import CollectorRegistry, Gauge, generate_latest
+    reg = CollectorRegistry()
+    ch = Gauge("mandi_champion", "1 for the model currently serving a crop and horizon", ["crop", "horizon", "model"], registry=reg)
+    for key, c in fc.champions.items():
+        crop, h = key.rsplit("_h", 1)
+        ch.labels(crop, h, c["model"]).set(1)
+    h = fc.health()
+    Gauge("mandi_data_age_days", "days between today and the newest price in the served data", registry=reg).set(h["data_age_days"])
+    Gauge("mandi_series_served", "crop-market series in the served data", registry=reg).set(h["series"])
+    return generate_latest(reg)
+
+
 def create_app(forecaster: Forecaster | None = None) -> FastAPI:
     app = FastAPI(title="Mandi price forecast", version="1.0")
     from prometheus_client import CONTENT_TYPE_LATEST, CollectorRegistry, Counter, generate_latest
@@ -69,7 +83,7 @@ def create_app(forecaster: Forecaster | None = None) -> FastAPI:
                 report = json.loads(app.state.monitor_path.read_text())
             except ValueError:
                 report = None
-        body = generate_latest(app.state.registry) + render_metrics(report)
+        body = generate_latest(app.state.registry) + render_metrics(report) + render_serving_metrics(app.state.fc)
         return Response(body, media_type=CONTENT_TYPE_LATEST)
 
     @app.post("/admin/reload")

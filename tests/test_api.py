@@ -152,3 +152,32 @@ def test_metrics_endpoint_counts_requests_without_minting_labels_from_user_input
     assert 'mandi_forecast_requests_total{crop="wheat",horizon="1",model="lgbm",outcome="ok"} 1.0' in text
     assert 'crop="invalid",horizon="invalid",model="none",outcome="error_404"} 2.0' in text
     assert "junk" not in text
+
+
+def test_metrics_expose_the_serving_champions_and_data_age(env):
+    fc, models, daily_path, client = env
+    text = client.get("/metrics").text
+    assert 'mandi_champion{crop="wheat",horizon="1",model="' in text
+    assert text.count("mandi_champion{") == len(fc.champions)
+    assert "mandi_data_age_days " in text and "mandi_series_served " in text
+
+
+def test_grafana_dashboard_only_queries_metrics_the_api_exports(env):
+    import json
+    import re
+    from pathlib import Path
+    fc, models, daily_path, client = env
+    client.get("/forecast", params={"crop": "wheat", "market": "indore", "horizon": 1})   # counters print only once used
+    dash = json.loads((Path(__file__).parent.parent / "monitoring/grafana/dashboards/mandi.json").read_text())
+    exprs = [t["expr"] for p in dash["panels"] for t in p["targets"]]
+    exprs += [v["query"]["query"] for v in dash["templating"]["list"]]
+    wanted = {m for e in exprs for m in re.findall(r"\bmandi_[a-z_0-9]+", e)}
+    assert len(wanted) >= 8
+    # live-accuracy and drift metrics only exist once monitoring has produced a report
+    from mandi.monitor import render_metrics
+    report = {"forecasts": 1, "scored": 1, "pending": 0, "no_report": 0, "data_as_of": "2026-01-01",
+              "series": {"onion_h1": {"champion": "naive", "n": 100, "live_wape": .1, "backtest_wape": .1,
+                                      "live_vs_naive": 1.0, "live_coverage": .8, "status": "ok", "reasons": []}},
+              "drift": {"onion": {"psi": 0.1, "level": "moderate"}}, "retrain_recommended": []}
+    exported = set(re.findall(r"^(mandi_[a-z_0-9]+)", client.get("/metrics").text + render_metrics(report).decode(), re.M))
+    assert wanted <= exported, wanted - exported
